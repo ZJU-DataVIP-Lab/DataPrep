@@ -6,4 +6,4 @@ tabular/test/temp
 examples/temp
 runs_rayyan
 temp
-result
+result*.bak-*

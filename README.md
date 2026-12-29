@@ -37,6 +37,7 @@ Currently integrated imputation algorithms:
 - `GAIN`, `VAEGAIN`, `SCIS`
 - `EDIT`
 - `MISSTabular`, `MISSSaint`, `MISSTabFormer`, `MISSNPT`
+- `DARN`
 
 ### How to use:
 You need a dataset with missing values and a corresponding boolean mask (where 1 indicates observed values and 0 indicates missing values).
@@ -84,6 +85,27 @@ imputed = model.train_and_predict(
 )
 ```
 
+`DARN` (PVLDB'25) supports federated incomplete tabular prediction and missing-value imputation across clients with missing complementarity without requiring `full_data`:
+
+```python
+import pandas as pd
+from dataprep.tabular.imputation.DARN import DARN
+
+df_incomplete = pd.read_csv("datasets/imputation/weather_raw.csv")
+missing_mask = pd.read_csv("datasets/imputation/weather_missing_mask.csv").values
+
+model = DARN(
+    n_clients=10,
+    max_communication_rounds=20,
+    local_epochs=10,
+    alpha=0.5,
+    beta=0.8,
+    gamma=0.5,
+)
+imputed_df = model.train_and_predict(df_incomplete, missing_mask=missing_mask)
+pred_metrics = model.evaluate_prediction()
+```
+
 ### 2.Detection
 This module identifies dirty or anomalous cells within a dataset. It includes LLM-assisted zero-shot detection (ZeroED), repair-derived detectors, and rule/prompt-based detectors.
 
@@ -93,6 +115,9 @@ Currently integrated detection algorithms:
 - `IterClean`
 - `Horizon`
 - `SCAREd`
+- `Raha`
+- `ForestED`
+- `ZeroDC`
 
 ### How to use:
 For LLM-based detection, you need to configure your API base and model name (e.g., qwen2.5-7b or gpt-3.5-turbo).
@@ -122,6 +147,38 @@ error_mask = detector.train_and_predict(df_raw) # Returns a boolean matrix
 pd.DataFrame(error_mask).to_csv('generated_error_mask.csv', index=False)
 ```
 
+```python
+import pandas as pd
+from dataprep.tabular.detection.Raha import Raha
+
+df_dirty = pd.read_csv("datasets/beers/beers_dirty_300.csv")
+df_clean = pd.read_csv("datasets/beers/beers_clean_300.csv")
+
+detector = Raha(
+    labeling_budget=20,
+    error_detection_algorithms=("OD", "PVD", "RVD", "KBVD"),
+    classification_model="GBC",
+    clean_df=df_clean,
+    n_jobs=4,
+)
+error_mask = detector.train_and_predict(df_dirty)
+```
+
+```python
+import pandas as pd
+from dataprep.tabular.detection.ForestED import ForestED
+
+df_dirty = pd.read_csv("datasets/beers/beers_dirty_300.csv")
+
+# Automatically resolves OPENAI_API_KEY and OPENAI_BASE_URL from environment
+detector = ForestED(
+    n_trees=5,
+    partition_size=10,
+    consensus_strategy="dawid_skene",
+)
+error_mask = detector.train_and_predict(df_dirty)
+```
+
 ### 3.Correction
 Once errors are detected, this module repairs dirty cells. ZeroEC utilizes LLMs and local embeddings to smartly correct data based on context.
 
@@ -132,6 +189,8 @@ Currently integrated correction algorithms:
 - `TORepair`
 - `Horizon`
 - `SCAREd`
+- `Baran`
+- `ZeroDC`
 
 > ⚠️ **Prerequisite for ZeroEC:**
 > The embedding-based correction requires the `all-MiniLM-L6-v2` model.
@@ -168,6 +227,44 @@ cleaned_df = corrector.train_and_predict()
 
 # 3. Save Corrected Data
 cleaned_df.to_csv('final_corrected_data.csv')
+```
+
+```python
+import pandas as pd
+from dataprep.tabular.detection.Raha import Raha
+from dataprep.tabular.correction.Baran import Baran
+
+df_dirty = pd.read_csv("datasets/beers/beers_dirty_300.csv")
+df_clean = pd.read_csv("datasets/beers/beers_clean_300.csv")
+
+# End-to-end Raha + Baran (Integrated) or standalone Baran with detection_mask=...
+detector = Raha(labeling_budget=20, clean_df=df_clean, n_jobs=4)
+detector.train(df_dirty)
+
+corrector = Baran(
+    labeling_budget=20,
+    raha_detector=detector,
+    integrated_raha=True,
+    use_pretrained_value_models=True,  # optional Wikipedia transfer learning
+    clean_df=df_clean,
+)
+repaired_df = corrector.train_and_predict(df_dirty)
+```
+
+```python
+import pandas as pd
+from dataprep.tabular.detection.ZeroDC import ZeroDC as DetectionZeroDC
+from dataprep.tabular.correction.ZeroDC import ZeroDC as CorrectionZeroDC
+
+df_dirty = pd.read_csv("datasets/beers/beers_dirty_small.csv", dtype=str)
+df_clean = pd.read_csv("datasets/beers/beers_clean_small.csv", dtype=str)
+
+# Coupled ZeroDC detection + correction (reuses active-feedback samples with zero extra labeling)
+detector = DetectionZeroDC(feedback_rounds=5, clean_df=df_clean)
+error_mask = detector.train_and_predict(df_dirty)
+
+corrector = CorrectionZeroDC(detector=detector, clean_df=df_clean)
+repaired_df = corrector.train_and_predict(df_dirty)
 ```
 
 ### 4.Cleaning
